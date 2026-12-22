@@ -241,3 +241,125 @@ async def delete_command(command_id: str):
 
     finally:
         connection.close()
+
+def create_cache_clear_command(
+    created_by: str = "Orbit Agent"
+):
+    connection = get_db()
+
+    try:
+        command_id = f"CMD-{uuid.uuid4().hex[:8].upper()}"
+        timestamp = get_timestamp()
+
+        payload = {
+            "operation": "clear_cache",
+            "scope": "http://localhost:5174"
+        }
+
+        connection.execute("""
+            INSERT INTO commands (
+                command_id,
+                name,
+                description,
+                command_type,
+                payload,
+                created_by,
+                created_at,
+                updated_at,
+                is_active
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            command_id,
+            "Clear Five9 Frontend Cache",
+            "Clear browser cache for the Five9 frontend.",
+            "browser_operation",
+            json.dumps(payload),
+            created_by,
+            timestamp,
+            timestamp,
+            1
+        ))
+
+        connection.commit()
+
+        return {
+            "success": True,
+            "command_id": command_id,
+            "message": "Cache clearing command created."
+        }
+
+    finally:
+        connection.close()
+
+#seed
+
+def seed_cache_clear_command(
+    created_by: str = "Orbit System"
+):
+    connection = get_db()
+
+    try:
+        existing_command = connection.execute("""
+            SELECT command_id
+            FROM commands
+            WHERE name = ?
+              AND command_type = ?
+              AND is_active = 1
+        """, (
+            "Clear Five9 Frontend Cache",
+            "browser_operation"
+        )).fetchone()
+
+        if existing_command:
+            return {
+                "success": True,
+                "created": False,
+                "command_id": existing_command["command_id"],
+                "message": "Cache-clear command already exists."
+            }
+
+        command_id = f"CMD-{uuid.uuid4().hex[:8].upper()}"
+        timestamp = get_timestamp()
+
+        payload = {
+            "operation": "clear_cache",
+            "scope": "http://localhost:5174"
+        }
+
+        connection.execute("""
+            INSERT INTO commands (
+                command_id,
+                name,
+                description,
+                command_type,
+                payload,
+                created_by,
+                created_at,
+                updated_at,
+                is_active
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            command_id,
+            "Clear Five9 Frontend Cache",
+            "Clear browser cache for http://localhost:5174",
+            "browser_operation",
+            json.dumps(payload),
+            created_by,
+            timestamp,
+            timestamp,
+            1
+        ))
+
+        connection.commit()
+
+        return {
+            "success": True,
+            "created": True,
+            "command_id": command_id,
+            "message": "Cache-clear command seeded successfully."
+        }
+
+    finally:
+        connection.close()

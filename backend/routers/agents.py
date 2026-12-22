@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from database import get_db
+from routers.commands import seed_cache_clear_command
 
 
 import json
@@ -20,6 +21,7 @@ connected_agents = {}
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
+
 
 
 @router.get("/")
@@ -71,12 +73,15 @@ async def agent_websocket(websocket: WebSocket, agent_id: str):
     conn.commit()
     conn.close()
 
+    
     try:
         while True:
             message = await websocket.receive_text()
             data = json.loads(message)
 
-            if data.get("type") == "heartbeat":
+            message_type = data.get("type")
+
+            if message_type == "heartbeat":
                 conn = get_db()
                 cursor = conn.cursor()
 
@@ -90,24 +95,114 @@ async def agent_websocket(websocket: WebSocket, agent_id: str):
                 conn.commit()
                 conn.close()
 
-            elif data.get("type") == "command_result":
-                print("Command result:", data)
+            elif message_type == "command_result":
+                logger.info(
+                    "Command result received | agent_id=%s | result=%s",
+                    agent_id,
+                    data
+                )
 
+            elif message_type == "browser_console_error":
+                error_code = data.get("error_code")
+                website = data.get("website")
+                timestamp = data.get("timestamp")
+
+                if error_code != "AUTH_503" or website != "http://localhost:5174":
+                    logger.warning(
+                        "Unsupported browser error | agent_id=%s | code=%s | website=%s",
+                        agent_id,
+                        error_code,
+                        website
+                    )
+                    continue
+
+                logger.warning(
+                    "Browser error detected | agent_id=%s | code=%s | website=%s | timestamp=%s | message=%s",
+                    agent_id,
+                    error_code,
+                    website,
+                    timestamp,
+                    data.get("message")
+                )
+
+                result = seed_cache_clear_command()
+
+                if not result["success"]:
+                    logger.error("Failed to seed cache-clear command")
+                    continue
+
+                command_id = result["command_id"]
+
+                conn = get_db()
+
+                try:
+                    command = conn.execute("""
+                        SELECT
+                            command_id,
+                            name,
+                            description,
+                            command_type,
+                            payload
+                        FROM commands
+                        WHERE command_id = ?
+                        AND is_active = 1
+                    """, (command_id,)).fetchone()
+
+                finally:
+                    conn.close()
+
+                if command is None:
+                    logger.error(
+                        "Cache-clear command not found | command_id=%s",
+                        command_id
+                    )
+                    continue
+
+                await websocket.send_json({
+                    "type": "execute_command",
+                    "command": {
+                        "command_id": command["command_id"],
+                        "name": command["name"],
+                        "description": command["description"],
+                        "command_type": command["command_type"],
+                        "payload": json.loads(command["payload"] or "{}")
+                    }
+                })
+
+                logger.info(
+                    "Cache-clear command dispatched | agent_id=%s | command_id=%s",
+                    agent_id,
+                    command_id
+                )
+
+                await websocket.send_json({
+                    "type": "browser_console_error_ack",
+                    "success": True,
+                    "agent_id": agent_id,
+                    "error_code": error_code
+                })
     except WebSocketDisconnect:
-        connected_agents.pop(agent_id, None)
+        if connected_agents.get(agent_id) is websocket:
+            connected_agents.pop(agent_id, None)
 
-        conn = get_db()
-        cursor = conn.cursor()
+            conn = get_db()
+            cursor = conn.cursor()
 
-        cursor.execute("""
-            UPDATE agents
-            SET status = 'offline',
-                last_seen = ?
-            WHERE agent_id = ?
-        """, (utc_now(), agent_id))
+            cursor.execute("""
+                UPDATE agents
+                SET status = 'offline',
+                    last_seen = ?
+                WHERE agent_id = ?
+            """, (utc_now(), agent_id))
 
-        conn.commit()
-        conn.close()
+            conn.commit()
+            conn.close()
+
+    except Exception:
+        logger.exception(
+            "WebSocket processing error | agent_id=%s",
+            agent_id
+        )
 
 
 @router.post("/{agent_id}/execute")

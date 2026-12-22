@@ -1,5 +1,7 @@
+
 const API_BASE_URL = "http://127.0.0.1:8000";
 const WS_BASE_URL = "ws://127.0.0.1:8000";
+const MONITORED_ORIGIN = "http://localhost:5174";
 
 let socket = null;
 let reconnectTimer = null;
@@ -240,7 +242,6 @@ function getOriginsForDomain(scope) {
     origins.add(`https://www.${hostname}`);
   }
 
-  // Canva-specific origins.
   if (
     hostname === "canva.com" ||
     hostname.endsWith(".canva.com")
@@ -340,6 +341,50 @@ async function executeBrowserOperation(command) {
 }
 
 // ============================================================
+// BROWSER ERROR REPORTING
+// ============================================================
+
+async function reportBrowserError(payload, sender) {
+  if (
+    !sender.url ||
+    new URL(sender.url).origin !== MONITORED_ORIGIN
+  ) {
+    throw new Error("Unauthorized website source.");
+  }
+
+  if (
+    !payload ||
+    payload.errorCode !== "AUTH_503"
+  ) {
+    throw new Error("Invalid browser error report.");
+  }
+
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    throw new Error("Orbit WebSocket is disconnected.");
+  }
+
+  const agentId = await getAgentId();
+
+  const report = {
+    type: "browser_console_error",
+    agent_id: agentId,
+    error_code: payload.errorCode,
+    message: payload.message,
+    website: MONITORED_ORIGIN,
+    timestamp: payload.timestamp
+  };
+
+  socket.send(JSON.stringify(report));
+
+  console.log("Browser error reported to Orbit:", report);
+
+  return {
+    success: true,
+    message: "Browser error reported successfully."
+  };
+}
+
+// ============================================================
 // CHROME EVENTS
 // ============================================================
 
@@ -383,6 +428,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 chrome.runtime.onMessage.addListener(
   (message, sender, sendResponse) => {
+
     if (message.type === "GET_AGENT_STATUS") {
       chrome.storage.local.get(
         [
@@ -392,6 +438,26 @@ chrome.runtime.onMessage.addListener(
         ],
         sendResponse
       );
+
+      return true;
+    }
+
+    if (message.type === "REPORT_BROWSER_ERROR") {
+      reportBrowserError(message.payload, sender)
+        .then((result) => {
+          sendResponse(result);
+        })
+        .catch((error) => {
+          console.error(
+            "Browser error reporting failed:",
+            error
+          );
+
+          sendResponse({
+            success: false,
+            error: error.message
+          });
+        });
 
       return true;
     }

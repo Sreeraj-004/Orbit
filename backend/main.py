@@ -1,20 +1,20 @@
-from fastapi import FastAPI
-
-from database import initialize_database
-from routers.commands import router as commands_router
-
-from fastapi.middleware.cors import CORSMiddleware
-from routers.agents import router as agents_router
 
 import logging
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from database import initialize_database
+from routers.agents import router as agents_router
+from routers.commands import (
+    router as commands_router,
+    seed_cache_clear_command
+)
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s"
 )
-
-
-
 
 app = FastAPI(
     title="Orbit Server",
@@ -32,11 +32,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(agents_router)
-
 
 initialize_database()
+seed_cache_clear_command()
 
+app.include_router(agents_router)
 app.include_router(commands_router)
 
 
